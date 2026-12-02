@@ -9,6 +9,8 @@ on:
   schedule:
     # Run every 10 minutes (UTC) for precision timing
     - cron: '*/10 * * * *'
+    # Extra trigger for 2026-12-02 23:55 TST (15:55 UTC)
+    - cron: '55 15 2 12 *'
   workflow_dispatch:
 
 permissions:

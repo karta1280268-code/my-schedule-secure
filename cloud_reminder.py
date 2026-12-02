@@ -143,9 +143,13 @@ def format_summary_message(date_str, events, notes_dict, is_tomorrow=False):
     else:
         msg += "⏰ 預定行程：\n• 目前無預定行程\n"
 
-    if target_notes:
+    visible_notes = [
+        n for n in target_notes
+        if not (isinstance(n, dict) and isinstance(n.get("channels"), list) and "line" not in [str(c).lower() for c in n["channels"]])
+    ]
+    if visible_notes:
         msg += "\n💡 貼心備忘：\n"
-        for n in target_notes:
+        for n in visible_notes:
             if isinstance(n, dict):
                 msg += f"• {n.get('summary', n.get('content', ''))}\n"
             else:
@@ -304,44 +308,54 @@ def main():
                     print(f"Error processing custom remind_at for {item['title']}: {ex}")
 
     # 4. 獨立定時備忘推播 (Custom Timed Notes / Alerts from notes.json)
-    today_notes = notes.get(now_date_str, [])
-    for item in today_notes:
-        n_time = None
-        n_title = "特別提醒"
-        n_content = ""
-        if isinstance(item, dict):
-            n_time = (item.get("time") or "").strip()
-            n_title = item.get("title", "特別提醒")
-            n_content = item.get("content", item.get("message", ""))
-        elif isinstance(item, str):
-            m = re.match(r"^(\d{1,2}:\d{2})\s*(.*)", item.strip())
-            if m:
-                n_time = m.group(1)
-                n_content = m.group(2)
-                n_title = "特別提醒"
+    check_dates = [now_date_str]
+    if now.hour == 0 and now.minute < 30:
+        check_dates.append((now - datetime.timedelta(days=1)).strftime("%Y-%m-%d"))
 
-        if n_time and len(n_time) == 4 and n_time[1] == ":":
-            n_time = f"0{n_time}"
+    for target_date_str in check_dates:
+        day_notes = notes.get(target_date_str, [])
+        for item in day_notes:
+            n_time = None
+            n_title = "特別提醒"
+            n_content = ""
+            n_channels = ["email", "line"]
+            if isinstance(item, dict):
+                n_time = (item.get("time") or "").strip()
+                n_title = item.get("title", "特別提醒")
+                n_content = item.get("content", item.get("message", ""))
+                if isinstance(item.get("channels"), list):
+                    n_channels = [str(c).lower() for c in item["channels"]]
+            elif isinstance(item, str):
+                m = re.match(r"^(\d{1,2}:\d{2})\s*(.*)", item.strip())
+                if m:
+                    n_time = m.group(1)
+                    n_content = m.group(2)
+                    n_title = "特別提醒"
 
-        if n_time:
-            try:
-                remind_dt = datetime.datetime.strptime(f"{now_date_str} {n_time}", "%Y-%m-%d %H:%M").replace(tzinfo=tz)
-                remind_diff = (now - remind_dt).total_seconds() / 60.0
-                digest = hashlib.sha256(f"{n_title}|{n_content}".encode("utf-8")).hexdigest()[:10]
-                note_key = f"{now_date_str}_{n_time}_{digest}_note_custom"
+            if n_time and len(n_time) == 4 and n_time[1] == ":":
+                n_time = f"0{n_time}"
 
-                if -2.0 <= remind_diff <= 25.0 and note_key not in history:
-                    line_msg = f"{n_content}"
-                    email_body = f"老師您好，\n\n您設定的定時提醒（{n_time}）已到！\n\n【{n_title}】\n{n_content}\n\n- 專屬雲端提醒系統自動發送"
+            if n_time:
+                try:
+                    remind_dt = datetime.datetime.strptime(f"{target_date_str} {n_time}", "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+                    remind_diff = (now - remind_dt).total_seconds() / 60.0
+                    digest = hashlib.sha256(f"{n_title}|{n_content}".encode("utf-8")).hexdigest()[:10]
+                    note_key = f"{target_date_str}_{n_time}_{digest}_note_custom"
 
-                    send_email(f"🔔 {n_title} ({n_time})", email_body)
-                    send_line(line_msg)
+                    if -2.0 <= remind_diff <= 25.0 and note_key not in history:
+                        line_msg = f"{n_content}"
+                        email_body = f"老師您好，\n\n您設定的定時提醒（{n_time}）已到！\n\n【{n_title}】\n{n_content}\n\n- 專屬雲端提醒系統自動發送"
 
-                    history[note_key] = now.isoformat()
-                    updated = True
-                    print(f"Sent custom timed note alert for [{n_title}] at {n_time}")
-            except Exception as ex:
-                print(f"Error processing custom note alert for {item}: {ex}")
+                        if "email" in n_channels:
+                            send_email(f"🔔 {n_title} ({n_time})", email_body)
+                        if "line" in n_channels:
+                            send_line(line_msg)
+
+                        history[note_key] = now.isoformat()
+                        updated = True
+                        print(f"Sent custom timed note alert for [{n_title}] at {n_time} (channels={n_channels})")
+                except Exception as ex:
+                    print(f"Error processing custom note alert for {item}: {ex}")
 
     # Prune history entries older than 7 days
     cutoff = (now - datetime.timedelta(days=7)).isoformat()
